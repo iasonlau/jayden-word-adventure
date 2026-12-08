@@ -293,15 +293,15 @@ function renderDictationGame(){
  root.innerHTML=`<section class="dictation-game"><div class="game-top"><button class="game-exit" id="exitGame" aria-label="離開默書">✕</button><div class="game-progress"><i style="width:${progress}%"></i></div><div class="game-score"><b>${run.score}</b><small>第 ${run.index+1} / ${run.items.length} 題</small></div></div>
  <div class="game-stage">${memoryStudy?`
   <div class="memory-card"><span class="route-label">🧠 記住佢</span><div class="target-word">${esc(word)}</div><div class="countdown" id="memoryCountdown">8</div><p class="muted">睇清楚字形同次序，時間到就會收埋。</p><button class="btn coral" id="hideWord">我記住喇</button></div>`:`
-  <div class="answer-panel">${run.mode==='audio'?'<span class="route-label">🔊 聽清楚先寫</span><button class="listen-orb" id="playDictation" aria-label="播放廣東話">🔊</button><p>可以重播，唔會扣分。</p>':'<span class="route-label">✍️ 而家默寫</span><h2 style="margin-top:22px">答案已經收埋</h2><p>喺紙上寫好先揭曉，唔好偷睇呀！</p>'}
-   <input id="typedAnswer" class="answer-input" autocomplete="off" placeholder="可選：用鍵盤輸入答案">
-   <div class="actions" style="justify-content:center"><button class="btn mint" id="revealDictation">寫好，揭曉答案</button></div>
-   <div id="dictationReveal" class="hidden"><div class="reveal-answer"><small>正確答案</small><b>${esc(word)}</b><p id="typedResult" class="muted"></p></div><p>家長睇小朋友紙上答案，再計分：</p><div class="mark-grid"><button class="mark-btn correct" data-mark="correct"><b>＋10</b>完全正確</button><button class="mark-btn close" data-mark="partial"><b>＋5</b>差少少</button><button class="mark-btn wrong" data-mark="wrong"><b>＋0</b>未啱</button></div></div>
+  <div class="answer-panel">${run.mode==='audio'?'<span class="route-label">🔊 聽清楚先寫</span><button class="listen-orb" id="playDictation" aria-label="播放廣東話">🔊</button><p>可以重播，唔會扣分。</p>':'<span class="route-label">✍️ 而家默寫</span><h2 style="margin-top:22px">答案已經收埋</h2><p>直接喺下面畫板寫出嚟，唔使另外用紙。</p>'}
+   <div class="dictation-pad-shell" id="dictationPadShell"><div class="dictation-pad-head"><div><b>Jayden 手寫板</b><small id="padStatus">用手指或 Apple Pencil 開始寫</small></div><span aria-hidden="true">✍️</span></div><div class="dictation-pad-grid"><canvas id="dictationPad" width="1400" height="600" aria-label="默書手寫答案區"></canvas></div><div class="dictation-pad-tools"><button class="pad-tool" id="undoStroke" disabled>↶ 復原一筆</button><button class="pad-tool clear" id="clearWriting" disabled>清除重寫</button></div></div>
+   <div class="actions" style="justify-content:center"><button class="btn mint" id="revealDictation" disabled>寫好，睇答案</button></div>
+   <div id="dictationReveal" class="hidden"><div class="reveal-answer"><small>正確答案</small><b>${esc(word)}</b><p>同上面 Jayden 寫嘅答案比較吓。</p></div><p>家長比較畫板答案，再計分：</p><div class="mark-grid"><button class="mark-btn correct" data-mark="correct"><b>＋10</b>完全正確</button><button class="mark-btn close" data-mark="partial"><b>＋5</b>差少少</button><button class="mark-btn wrong" data-mark="wrong"><b>＋0</b>未啱</button></div></div>
   </div>`}</div>
  <div style="text-align:center;min-height:38px">${run.streak>=2?`<span class="combo-pill">🔥 ${run.streak} 連勝</span>`:''}</div></section>`;
  document.getElementById('exitGame').onclick=()=>{if(confirm('離開今次默書？今局分數唔會儲存。'))go('dictation')};
  if(memoryStudy){document.getElementById('hideWord').onclick=hideMemoryWord;startMemoryCountdown()}
- else{const play=document.getElementById('playDictation');if(play){play.onclick=()=>speak(word);setTimeout(()=>speak(word),350)}document.getElementById('revealDictation').onclick=()=>revealDictationAnswer(word)}
+ else{const play=document.getElementById('playDictation');if(play){play.onclick=()=>speak(word);setTimeout(()=>speak(word),350)}setupDictationPad();document.getElementById('revealDictation').onclick=()=>revealDictationAnswer(word)}
 }
 function startMemoryCountdown(){
  clearInterval(dictationTimer);let left=8;dictationTimer=setInterval(()=>{left--;const el=document.getElementById('memoryCountdown');if(el)el.textContent=left;if(left<=0)hideMemoryWord()},1000);
@@ -309,9 +309,20 @@ function startMemoryCountdown(){
 function hideMemoryWord(){clearInterval(dictationTimer);dictationRun.phase='answer';renderDictationGame()}
 function normaliseWritten(s){return String(s).replace(/[\s，。！？、,.!?]/g,'').trim()}
 function revealDictationAnswer(word){
- const box=document.getElementById('dictationReveal'),typed=document.getElementById('typedAnswer').value.trim(),result=document.getElementById('typedResult');box.classList.remove('hidden');document.getElementById('revealDictation').disabled=true;document.getElementById('typedAnswer').disabled=true;
- if(typed)result.textContent=normaliseWritten(typed)===normaliseWritten(word)?'鍵盤答案完全相同 ✓':'鍵盤答案有唔同，請以紙上答案由家長確認。';
+ const pad=document.getElementById('dictationPad');if(!pad?.dataset.hasInk){toast('先喺手寫板寫低答案啦');return}
+ const box=document.getElementById('dictationReveal');box.classList.remove('hidden');document.getElementById('revealDictation').disabled=true;pad.dataset.locked='1';pad.classList.add('locked');document.getElementById('undoStroke').disabled=true;document.getElementById('clearWriting').disabled=true;document.getElementById('padStatus').textContent='答案已鎖定，請同正確答案比較';
  root.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>markDictation(b.dataset.mark));
+ box.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function setupDictationPad(){
+ const canvas=document.getElementById('dictationPad'),ctx=canvas.getContext('2d'),undo=document.getElementById('undoStroke'),clear=document.getElementById('clearWriting'),reveal=document.getElementById('revealDictation'),status=document.getElementById('padStatus');let active=null;const strokes=[];
+ const point=e=>{const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height,p:e.pressure||.5}};
+ const drawStroke=stroke=>{if(!stroke.length)return;ctx.strokeStyle='#17254f';ctx.lineCap='round';ctx.lineJoin='round';ctx.lineWidth=14;ctx.beginPath();ctx.moveTo(stroke[0].x,stroke[0].y);if(stroke.length===1)ctx.lineTo(stroke[0].x+.1,stroke[0].y+.1);else stroke.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));ctx.stroke()};
+ const redraw=()=>{ctx.clearRect(0,0,canvas.width,canvas.height);strokes.forEach(drawStroke);canvas.dataset.hasInk=strokes.length?'1':'';undo.disabled=!strokes.length;clear.disabled=!strokes.length;reveal.disabled=!strokes.length;status.textContent=strokes.length?`已寫 ${strokes.length} 筆 · 可以復原或清除`:'用手指或 Apple Pencil 開始寫'};
+ canvas.onpointerdown=e=>{if(canvas.dataset.locked)return;e.preventDefault();canvas.setPointerCapture(e.pointerId);active=[point(e)];strokes.push(active);drawStroke(active)};
+ canvas.onpointermove=e=>{if(!active||canvas.dataset.locked)return;e.preventDefault();const events=e.getCoalescedEvents?.()||[e];events.forEach(event=>active.push(point(event)));redraw()};
+ const finish=e=>{if(!active)return;e?.preventDefault?.();active=null;redraw()};canvas.onpointerup=finish;canvas.onpointercancel=finish;canvas.onlostpointercapture=finish;
+ undo.onclick=()=>{if(canvas.dataset.locked)return;strokes.pop();redraw()};clear.onclick=()=>{if(canvas.dataset.locked)return;strokes.length=0;redraw()};redraw();
 }
 function markDictation(mark){
  const run=dictationRun,word=run.items[run.index],points=mark==='correct'?10:mark==='partial'?5:0;run.score+=points;
