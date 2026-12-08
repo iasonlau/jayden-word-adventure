@@ -2,6 +2,7 @@
 
 const ASSESS_KEY='zizi_assessment_v1';
 const LEARN_KEY='zizi_learning_v1';
+const DICTATION_KEY='zizi_dictation_v1';
 const root=document.getElementById('root');
 const statusEl=document.getElementById('status');
 const starEl=document.getElementById('starCount');
@@ -94,8 +95,15 @@ learning.known=learning.known||{};learning.mistakes=learning.mistakes||{};learni
 learning.dailyRecords=learning.dailyRecords&&typeof learning.dailyRecords==='object'?learning.dailyRecords:{};learning.dailyInProgress=learning.dailyInProgress||null;
 learning.grade=gradeCurriculum[learning.grade]?learning.grade:'p1';
 learning.xp=Math.max(0,Number(learning.xp)||0);learning.coins=Math.max(0,Number(learning.coins)||0);learning.arcade=learning.arcade||{plays:0,catchBest:0,memoryBest:0,orderBest:0};learning.inventory=learning.inventory||{};learning.upgrades=learning.upgrades||{boots:0,lens:0,charm:0};learning.cosmetics=learning.cosmetics||{owned:['leaf'],trail:'leaf'};learning.campClaims=learning.campClaims||{};
-let route='home',chosen=null,practice=null,dailySession=null,recognition=null,recognizedText='',speechRuleIndexOverride=null,handwritingIndex=0,dictationSession=null,dictationMode='listen',arcadeSession=null,speechRewarded=false,progressSaving=false,lastSavedStars=learning.stars||0;
+let dictation=load(DICTATION_KEY,{
+ lists:[{id:'starter',name:'試玩範圍',items:['學校','老師','同學','圖書館','努力學習','互相幫助']}],
+ activeListId:'starter',best:{memory:0,audio:0},history:[],lastMistakes:[]
+});
+if(!Array.isArray(dictation.lists)||!dictation.lists.length)dictation.lists=[{id:'starter',name:'試玩範圍',items:['學校','老師','同學','圖書館','努力學習','互相幫助']}];
+dictation.best=dictation.best||{memory:0,audio:0};dictation.history=dictation.history||[];dictation.lastMistakes=dictation.lastMistakes||[];
+let route='home',chosen=null,practice=null,dailySession=null,recognition=null,recognizedText='',speechRuleIndexOverride=null,handwritingIndex=0,dictationSession=null,dictationMode='listen',dictationRun=null,dictationTimer=null,arcadeSession=null,speechRewarded=false,progressSaving=false,lastSavedStars=learning.stars||0;
 const saveState=()=>persist(ASSESS_KEY,state),saveLearning=()=>{const gained=(learning.stars||0)-lastSavedStars;if(gained>0&&!progressSaving){learning.xp+=gained*5;learning.coins+=gained}lastSavedStars=learning.stars||0;persist(LEARN_KEY,learning);updateProgressHud()};
+const saveDictation=()=>persist(DICTATION_KEY,dictation);
 const levelFor=xp=>Math.floor(Math.max(0,xp)/100)+1;
 const rankFor=level=>['嫩芽學徒','森林行者','字靈伙伴','符文守護者','中文探險家'][Math.min(4,Math.floor((level-1)/3))];
 
@@ -113,7 +121,7 @@ function updateChrome(label=route){
  statusEl.textContent=label==='home'?'探險基地':label;
  updateProgressHud();
  dock.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.route===route));
- dock.classList.toggle('hidden',route==='assessment'||route==='practice'||route==='home');
+ dock.classList.toggle('hidden',route==='assessment'||route==='practice'||route==='home'||route==='dictation-play');
 }
 function toast(message){const el=document.getElementById('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),2600)}
 function confetti(){const box=document.getElementById('celebration');box.innerHTML=Array.from({length:30},(_,i)=>`<i style="left:${(i*37)%100}%;animation-delay:${(i%8)*.06}s">${['⭐','✨','🎉','🟣','🟡','🟢'][i%6]}</i>`).join('');setTimeout(()=>box.innerHTML='',2100)}
@@ -184,7 +192,7 @@ function enterLearningScene(kind,title){
  section.insertAdjacentHTML('afterbegin',`<div class="learning-world" aria-hidden="true"><i></i><i></i><i></i><div class="learning-spirit">${({arcade:'🎮',speech:'🎙️',write:'✍️',dictation:'📜',words:'🔤',daily:'🎯',assessment:'🏆',parent:'🏡'})[kind]||'✨'}</div><div class="learning-world-title">${title}</div></div>`);
 }
 
-function go(next){if(recognition){try{recognition.abort()}catch{}recognition=null}if(next!=='home')window.ZiziGame?.unmount?.();route=next;updateChrome();({home:renderHome,map:renderMap,daily:renderDaily,parent:renderParent}[next]||renderHome)();scrollTop()}
+function go(next){if(recognition){try{recognition.abort()}catch{}recognition=null}clearInterval(dictationTimer);if(next!=='home')window.ZiziGame?.unmount?.();route=next;updateChrome();({home:renderHome,dictation:renderDictation,map:renderMap,daily:renderDaily,parent:renderParent}[next]||renderHome)();scrollTop()}
 document.getElementById('brandHome').onclick=()=>go('home');
 dock.querySelectorAll('button').forEach(b=>b.onclick=()=>go(b.dataset.route));
 
@@ -201,13 +209,121 @@ function renderHome(){
  <div class="quest-strip"><div class="qicon">${dailyDone?'🏅':'🎯'}</div><div><b>${dailyDone?'中、英、數今日已完成':'中文、English、數學各 3 題'}</b><div class="muted tiny">${dailyDone?`最佳 ${dailyScore}/9 分 · 連續 ${dailyStreak()} 日`:'逐科記分，中途離開亦可以繼續。'}</div></div><button class="btn ${dailyDone?'secondary':'mint'}" id="dailyBtn">${dailyDone?'查看':'開始'}</button></div>
  <div class="section-head"><h2>選擇冒險</h2></div>
  <div class="mission-grid">
+  <button class="mission orange" id="dictation"><span class="mission-icon">✍️</span><b>默書基地</b><small>背默、讀默、影相掃描學校範圍同比分</small></button>
   <button class="mission purple" id="assess"><span class="mission-icon">🏆</span><b>50 題能力大冒險</b><small>${state.finished?'已完成，可查看報告':state.answers.length?`已完成 ${state.answers.length} 題，尚餘 ${remaining} 題`:'保留原有 50 題評估與進度'}</small></button>
   <button class="mission green" id="words"><span class="mission-icon">🗺️</span><b>認字冒險地圖</b><small>${Object.keys(learning.known).length} 個已練詞語 · 7 個世界</small></button>
   <button class="mission orange" id="speakHouse"><span class="mission-icon">🎙️</span><b>說話屋</b><small>iPhone 廣東話辨認、重試與家長後備評分</small></button>
  </div>
  <section class="card" style="margin-top:18px"><div class="install-note"><span>📲</span><div><b>可以加到 iPhone／iPad 主畫面</b><div class="muted tiny">用 Safari 開啟，按「分享」→「加入主畫面」，就可以像 App 一樣使用及離線開啟。</div></div></div></section>`;
  const daily=()=>go('daily');document.getElementById('heroDaily').onclick=daily;document.getElementById('dailyBtn').onclick=daily;document.getElementById('heroMap').onclick=()=>go('map');document.getElementById('words').onclick=()=>go('map');
- document.getElementById('assess').onclick=startAssessment;document.getElementById('speakHouse').onclick=renderSpeechLab;
+ document.getElementById('dictation').onclick=()=>go('dictation');document.getElementById('assess').onclick=startAssessment;document.getElementById('speakHouse').onclick=renderSpeechLab;
+}
+
+function activeDictationList(){
+ return dictation.lists.find(x=>x.id===dictation.activeListId)||dictation.lists[0];
+}
+function cleanDictationItems(items){
+ return [...new Set(items.map(x=>String(x).trim()).filter(x=>x&&x.length<=40))].slice(0,60);
+}
+function extractScopeItems(text){
+ return cleanDictationItems(String(text)
+  .replace(/\r/g,'\n')
+  .replace(/(?:默書|温習|溫習)?範圍\s*[：:]/g,'\n')
+  .replace(/\s+(?=\d{1,2}[.、)）])/g,'\n')
+  .split(/\n|[、；;]+/)
+  .map(x=>x.replace(/^\s*(?:第?[一二三四五六七八九十]+[課頁]?[、.．:：]?|[（(]?\d{1,2}[）).、．:]|[-•●▪︎◆★])\s*/,'').trim())
+  .filter(x=>x&&!/^(默書|默書範圍|溫習範圍|温習範圍|姓名|日期|班別|頁數)$/.test(x))
+  .filter(x=>/[\u3400-\u9fff]/.test(x)));
+}
+function renderDictation(){
+ updateChrome('默書基地');const list=activeDictationList(),items=cleanDictationItems(list.items||[]),history=dictation.history[0];
+ const best=Math.max(dictation.best.memory||0,dictation.best.audio||0);
+ root.innerHTML=`<div class="dictation-hub">
+ <section class="dictation-hero"><span class="dictation-eyebrow">⚡ 今次先做好一件事</span><h1>默書，變成一場挑戰。</h1><p>用學校真正嘅範圍練背默同讀默。每題即時比分、儲連勝，錯字自動留低再練。</p>
+  <div class="dictation-scoreboard"><div class="score-chip"><b>${items.length}</b><small>今次題目</small></div><div class="score-chip"><b>${best}</b><small>最佳分數</small></div><div class="score-chip"><b>${history?history.score+'/'+history.total:'未開局'}</b><small>上次成績</small></div></div>
+ </section>
+ <section class="dictation-modes">
+  <button class="dictation-mode memory" id="startMemory"><span class="play-badge">開始</span><span class="mode-icon">🧠</span><b>背默挑戰</b><small>限時睇清楚每個詞語，答案收埋之後先默寫。</small></button>
+  <button class="dictation-mode audio" id="startAudio"><span class="play-badge">開始</span><span class="mode-icon">🔊</span><b>讀默挑戰</b><small>唔顯示答案，由 App 用廣東話逐題讀出。</small></button>
+ </section>
+ <section class="scope-card"><div class="scope-toolbar"><div><span class="route-label">📚 今次默書範圍</span><h2 style="margin:12px 0 3px">${esc(list.name)}</h2></div><span class="scope-count">${items.length} 題</span></div>
+  <label class="muted" for="scopeSelect">已儲存範圍</label><select id="scopeSelect" class="answer-input" style="font-size:17px;text-align:left;margin:7px 0 14px">${dictation.lists.map(x=>`<option value="${esc(x.id)}" ${x.id===list.id?'selected':''}>${esc(x.name)}（${(x.items||[]).length}題）</option>`).join('')}</select>
+  <div class="scope-words">${items.length?items.slice(0,16).map(x=>`<span class="scope-word">${esc(x)}</span>`).join(''):'<span class="muted">未有題目，請影相或者手動輸入。</span>'}${items.length>16?`<span class="scope-word">＋${items.length-16}</span>`:''}</div>
+  <div class="scan-zone"><div class="scan-icon">📷</div><div><b>影低學校默書紙</b><div class="muted tiny">辨認印刷繁體字，所有處理喺裝置內完成。首次下載中文字庫可能要等 1–3 分鐘；手寫字或模糊相片要手動改。</div></div><button class="btn" id="scanScope">影相／揀相</button><input id="scopePhoto" type="file" accept="image/*" capture="environment" class="hidden"></div>
+  <img id="scopePreview" class="photo-preview hidden" alt="默書範圍相片預覽"><div id="ocrBox" class="hidden"><p id="ocrStatus" class="muted">準備辨認…</p><div class="ocr-progress"><i id="ocrBar"></i></div></div>
+  <div class="scope-editor"><label for="scopeName"><b>範圍名稱</b></label><input id="scopeName" class="answer-input" style="font-size:18px;text-align:left;margin:7px 0 14px" value="${esc(list.name)}" maxlength="30"><label for="scopeText"><b>題目（每行一題）</b></label><textarea id="scopeText" placeholder="例如：&#10;快樂&#10;圖書館&#10;我們要互相幫助">${esc(items.join('\n'))}</textarea><div class="actions"><button class="btn mint" id="saveScope">儲存呢個範圍</button><button class="btn secondary" id="newScope">建立新範圍</button></div></div>
+ </section></div>`;
+ document.getElementById('startMemory').onclick=()=>startDictation('memory');
+ document.getElementById('startAudio').onclick=()=>startDictation('audio');
+ document.getElementById('scanScope').onclick=()=>document.getElementById('scopePhoto').click();
+ document.getElementById('scopePhoto').onchange=e=>scanSchoolScope(e.target.files?.[0]);
+ document.getElementById('scopeSelect').onchange=e=>{dictation.activeListId=e.target.value;saveDictation();renderDictation()};
+ document.getElementById('saveScope').onclick=saveScopeFromEditor;
+ document.getElementById('newScope').onclick=()=>{const next={id:'scope-'+Date.now(),name:'新默書範圍',items:[]};dictation.lists.unshift(next);dictation.activeListId=next.id;saveDictation();renderDictation()};
+}
+function saveScopeFromEditor(){
+ const list=activeDictationList(),name=document.getElementById('scopeName').value.trim()||'學校默書',items=cleanDictationItems(document.getElementById('scopeText').value.split(/\n|[、；;]+/));
+ list.name=name;list.items=items;saveDictation();toast(`已儲存 ${items.length} 題`);renderDictation();
+}
+function loadTesseract(){
+ if(window.Tesseract)return Promise.resolve();
+ if(loadTesseract.pending)return loadTesseract.pending;
+ loadTesseract.pending=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';script.crossOrigin='anonymous';script.onload=resolve;script.onerror=()=>reject(new Error('load'));document.head.appendChild(script)});
+ return loadTesseract.pending;
+}
+async function scanSchoolScope(file){
+ if(!file)return;if(!file.type.startsWith('image/')){toast('請揀相片檔案');return}
+ const preview=document.getElementById('scopePreview'),box=document.getElementById('ocrBox'),status=document.getElementById('ocrStatus'),bar=document.getElementById('ocrBar');
+ preview.src=URL.createObjectURL(file);preview.classList.remove('hidden');box.classList.remove('hidden');status.textContent='下載繁體中文辨字工具…';bar.style.width='5%';
+ try{
+  await loadTesseract();
+  const worker=await Tesseract.createWorker('chi_tra+eng',1,{logger:m=>{if(!status)return;const pct=Math.round((m.progress||0)*100);bar.style.width=Math.max(8,pct)+'%';const names={'loading tesseract core':'載入辨字引擎','initializing tesseract':'啟動辨字引擎','loading language traineddata':'下載繁體中文字庫','initializing api':'準備文字分析','recognizing text':'辨認相片文字'};status.textContent=(names[m.status]||'正在處理')+(pct?' '+pct+'%':'…')}});
+  const result=await worker.recognize(file);await worker.terminate();const items=extractScopeItems(result.data.text||'');
+  bar.style.width='100%';if(items.length)document.getElementById('scopeText').value=items.join('\n');status.textContent=items.length?`辨認到 ${items.length} 項。請家長改正錯字，再按儲存。`:'未能清楚辨認，原有範圍已保留。請用光線充足、正面拍攝嘅印刷文字相片。';
+ }catch(err){status.textContent='今次辨認唔成功。相片仍然只留喺裝置內，可以手動輸入範圍。';bar.style.width='0%'}
+}
+function startDictation(mode,overrideItems){
+ const items=cleanDictationItems(overrideItems||activeDictationList().items||[]);if(!items.length){toast('請先加入默書範圍');return}
+ clearInterval(dictationTimer);dictationRun={mode,items,index:0,score:0,streak:0,bestStreak:0,correct:0,partial:0,mistakes:[],phase:mode==='memory'?'study':'answer',saved:false};
+ route='dictation-play';updateChrome(mode==='memory'?'背默挑戰':'讀默挑戰');renderDictationGame();
+}
+function renderDictationGame(){
+ if(dictationRun.index>=dictationRun.items.length){finishDictation();return}
+ const run=dictationRun,word=run.items[run.index],progress=Math.round(run.index/run.items.length*100),memoryStudy=run.mode==='memory'&&run.phase==='study';
+ root.innerHTML=`<section class="dictation-game"><div class="game-top"><button class="game-exit" id="exitGame" aria-label="離開默書">✕</button><div class="game-progress"><i style="width:${progress}%"></i></div><div class="game-score"><b>${run.score}</b><small>第 ${run.index+1} / ${run.items.length} 題</small></div></div>
+ <div class="game-stage">${memoryStudy?`
+  <div class="memory-card"><span class="route-label">🧠 記住佢</span><div class="target-word">${esc(word)}</div><div class="countdown" id="memoryCountdown">8</div><p class="muted">睇清楚字形同次序，時間到就會收埋。</p><button class="btn coral" id="hideWord">我記住喇</button></div>`:`
+  <div class="answer-panel">${run.mode==='audio'?'<span class="route-label">🔊 聽清楚先寫</span><button class="listen-orb" id="playDictation" aria-label="播放廣東話">🔊</button><p>可以重播，唔會扣分。</p>':'<span class="route-label">✍️ 而家默寫</span><h2 style="margin-top:22px">答案已經收埋</h2><p>喺紙上寫好先揭曉，唔好偷睇呀！</p>'}
+   <input id="typedAnswer" class="answer-input" autocomplete="off" placeholder="可選：用鍵盤輸入答案">
+   <div class="actions" style="justify-content:center"><button class="btn mint" id="revealDictation">寫好，揭曉答案</button></div>
+   <div id="dictationReveal" class="hidden"><div class="reveal-answer"><small>正確答案</small><b>${esc(word)}</b><p id="typedResult" class="muted"></p></div><p>家長睇小朋友紙上答案，再計分：</p><div class="mark-grid"><button class="mark-btn correct" data-mark="correct"><b>＋10</b>完全正確</button><button class="mark-btn close" data-mark="partial"><b>＋5</b>差少少</button><button class="mark-btn wrong" data-mark="wrong"><b>＋0</b>未啱</button></div></div>
+  </div>`}</div>
+ <div style="text-align:center;min-height:38px">${run.streak>=2?`<span class="combo-pill">🔥 ${run.streak} 連勝</span>`:''}</div></section>`;
+ document.getElementById('exitGame').onclick=()=>{if(confirm('離開今次默書？今局分數唔會儲存。'))go('dictation')};
+ if(memoryStudy){document.getElementById('hideWord').onclick=hideMemoryWord;startMemoryCountdown()}
+ else{const play=document.getElementById('playDictation');if(play){play.onclick=()=>speak(word);setTimeout(()=>speak(word),350)}document.getElementById('revealDictation').onclick=()=>revealDictationAnswer(word)}
+}
+function startMemoryCountdown(){
+ clearInterval(dictationTimer);let left=8;dictationTimer=setInterval(()=>{left--;const el=document.getElementById('memoryCountdown');if(el)el.textContent=left;if(left<=0)hideMemoryWord()},1000);
+}
+function hideMemoryWord(){clearInterval(dictationTimer);dictationRun.phase='answer';renderDictationGame()}
+function normaliseWritten(s){return String(s).replace(/[\s，。！？、,.!?]/g,'').trim()}
+function revealDictationAnswer(word){
+ const box=document.getElementById('dictationReveal'),typed=document.getElementById('typedAnswer').value.trim(),result=document.getElementById('typedResult');box.classList.remove('hidden');document.getElementById('revealDictation').disabled=true;document.getElementById('typedAnswer').disabled=true;
+ if(typed)result.textContent=normaliseWritten(typed)===normaliseWritten(word)?'鍵盤答案完全相同 ✓':'鍵盤答案有唔同，請以紙上答案由家長確認。';
+ root.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>markDictation(b.dataset.mark));
+}
+function markDictation(mark){
+ const run=dictationRun,word=run.items[run.index],points=mark==='correct'?10:mark==='partial'?5:0;run.score+=points;
+ if(mark==='correct'){run.correct++;run.streak++;run.bestStreak=Math.max(run.bestStreak,run.streak);learning.stars+=2}else{run.streak=0;run.mistakes.push(word);if(mark==='partial'){run.partial++;learning.stars+=1}}
+ saveLearning();starEl.textContent=learning.stars||0;root.querySelectorAll('[data-mark]').forEach(x=>x.disabled=true);feedback(mark==='correct'?'全對！＋10 分':mark==='partial'?'差少少，＋5 分':'留低再練',mark!=='wrong');
+ setTimeout(()=>{run.index++;run.phase=run.mode==='memory'?'study':'answer';renderDictationGame();scrollTop()},850);
+}
+function finishDictation(){
+ const run=dictationRun,total=run.items.length*10,pct=Math.round(run.score/total*100),modeName=run.mode==='memory'?'背默':'讀默';
+ if(!run.saved){dictation.best[run.mode]=Math.max(dictation.best[run.mode]||0,run.score);dictation.lastMistakes=[...new Set(run.mistakes)];dictation.history.unshift({date:new Date().toISOString(),mode:run.mode,score:run.score,total,list:activeDictationList().name});dictation.history=dictation.history.slice(0,20);saveDictation();run.saved=true}
+ confetti();root.innerHTML=`<section class="dictation-game" style="text-align:center"><div class="game-stage"><div><span class="dictation-eyebrow">🏁 ${modeName}完成</span><h1 style="font-size:clamp(34px,7vw,58px);margin:18px 0 8px">${pct>=90?'超強！':pct>=70?'好有進步！':'再練一次會更好！'}</h1><div class="result-ring" style="--score-angle:${pct*3.6}deg"><div><strong>${run.score}</strong><br><span>/ ${total} 分</span></div></div><p>完全正確 ${run.correct} 題 · 差少少 ${run.partial} 題 · 最長 ${run.bestStreak} 連勝</p>${run.mistakes.length?`<h3>下次要再見面</h3><div class="mistake-list">${[...new Set(run.mistakes)].map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:'<p class="combo-pill">🏆 全部過關</p>'}<div class="actions" style="justify-content:center"><button class="btn mint" id="retryDictation">再玩一次</button>${run.mistakes.length?'<button class="btn coral" id="retryMistakes">只練錯字</button>':''}<button class="btn secondary" id="dictationHome">返回默書基地</button></div></div></div></section>`;
+ document.getElementById('retryDictation').onclick=()=>startDictation(run.mode,run.items);const retry=document.getElementById('retryMistakes');if(retry)retry.onclick=()=>startDictation(run.mode,[...new Set(run.mistakes)]);document.getElementById('dictationHome').onclick=()=>go('dictation');
 }
 
 const shuffled=list=>[...list].map(value=>({value,sort:Math.random()})).sort((a,b)=>a.sort-b.sort).map(x=>x.value);
@@ -455,13 +571,13 @@ function renderParent(){
  updateChrome('家長中心');const missed=Object.entries(learning.mistakes).sort((a,b)=>b[1]-a[1]).slice(0,12),dailyHistory=recentDailyRecords(14);
  root.innerHTML=`<section class="card"><span class="route-label">👨‍👩‍👦 家長中心</span><h1 style="margin:14px 0 5px">學習概況</h1><p class="muted">所有資料只保存在呢部裝置，唔會上傳小朋友錄音。</p><div class="report-grid"><div class="report-item"><b>⭐ ${learning.stars}</b><div class="muted tiny">累積星星</div></div><div class="report-item"><b>📚 ${Object.keys(learning.known).length}</b><div class="muted tiny">練過嘅詞語</div></div><div class="report-item"><b>🎮 ${learning.sessions}</b><div class="muted tiny">遊戲局數</div></div><div class="report-item"><b>🔥 ${dailyStreak()}</b><div class="muted tiny">連續完成日數</div></div></div><h2 style="margin-top:26px">Jayden 每日中英數紀錄</h2>${dailyHistory.length?dailyHistoryMarkup(dailyHistory):'<p class="tip">完成第一份每日練習後，呢度會顯示中文、English、數學同總分。</p>'}<h2 style="margin-top:26px">需要再見面嘅詞語</h2><div class="word-cloud">${missed.length?missed.map(([w,n])=>`<span>${esc(w)} · ${n}</span>`).join(''):'<span>暫時未有錯題</span>'}</div><h2 style="margin-top:26px">加入學校詞語</h2><textarea id="customWords" placeholder="每行一個詞語，例如：&#10;郊遊&#10;圖書館"></textarea><div class="actions"><button class="btn" id="addWords">加入詞庫</button><button class="btn secondary" id="backup">備份全部進度</button><button class="btn secondary" id="importBackup">還原備份</button><input type="file" id="backupFile" accept="application/json" class="hidden"></div><h2 style="margin-top:28px">關於說話屋</h2><p class="info">iPhone 上的 Web Speech API 可用性會因 iOS 版本、Safari 設定及網絡而異，對兒童廣東話亦可能聽錯。本 App 只用辨認文字做關鍵詞提示，唔會聲稱可靠評估聲調或咬字。若日後需要真正發音評估，應另設經驗證的後端語音模型、取得家長同意，並制定錄音保留與私隱安排。</p></section>`;
  document.getElementById('addWords').onclick=()=>{const words=document.getElementById('customWords').value.split(/[,，\n]/).map(x=>x.trim()).filter(x=>x&&x.length<=12);learning.custom=[...new Set([...learning.custom,...words])].slice(0,100);saveLearning();toast(`已加入 ${words.length} 個詞語`)};
- document.getElementById('backup').onclick=()=>downloadBlob('zizi-backup.json',JSON.stringify({version:2,assessment:state,learning,date:new Date().toISOString()},null,2),'application/json');
+ document.getElementById('backup').onclick=()=>downloadBlob('zizi-backup.json',JSON.stringify({version:3,assessment:state,learning,dictation,date:new Date().toISOString()},null,2),'application/json');
  document.getElementById('importBackup').onclick=()=>document.getElementById('backupFile').click();document.getElementById('backupFile').onchange=importBackup;
 }
-function importBackup(e){const file=e.target.files?.[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{const data=JSON.parse(reader.result);if(!data.assessment||!data.learning)throw new Error();state={...state,...data.assessment};learning={...learning,...data.learning};saveState();saveLearning();toast('進度已還原');renderParent()}catch{toast('呢個備份檔案格式唔正確')}};reader.readAsText(file)}
+function importBackup(e){const file=e.target.files?.[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{const data=JSON.parse(reader.result);if(!data.assessment||!data.learning)throw new Error();state={...state,...data.assessment};learning={...learning,...data.learning};if(data.dictation)dictation={...dictation,...data.dictation};saveState();saveLearning();saveDictation();toast('進度已還原');renderParent()}catch{toast('呢個備份檔案格式唔正確')}};reader.readAsText(file)}
 
 window.addEventListener('beforeinstallprompt',e=>e.preventDefault());
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').then(reg=>reg.update()).catch(()=>{}));
 window.speechSynthesis?.addEventListener?.('voiceschanged',()=>{});
 const requested=new URLSearchParams(location.search).get('go');
-if(requested==='daily')go('daily');else if(requested==='assessment')startAssessment();else go('home');
+if(requested==='daily')go('daily');else if(requested==='dictation')go('dictation');else if(requested==='assessment')startAssessment();else go('home');

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "字字探險隊｜廣東話認字大冒險",
   "short_name": "字字探險隊",
-  "description": "原創俯視角字靈伙伴冒險，以香港廣東話學習繁體中文字、詞語及位置次序概念",
+  "description": "原創字靈冒險遊戲，以香港廣東話練習繁體中文、背默、讀默、認字與每日中英數任務",
   "lang": "zh-Hant-HK",
   "start_url": "./",
   "scope": "./",
@@ -12,6 +12,7 @@
   "theme_color": "#173b36",
   "categories": ["education", "kids"],
   "shortcuts": [
+    {"name": "默書基地", "short_name": "默書", "url": "./?go=dictation", "icons": [{"src": "./icon-192.png", "sizes": "192x192"}]},
     {"name": "每日任務", "short_name": "每日", "url": "./?go=daily", "icons": [{"src": "./icon-192.png", "sizes": "192x192"}]},
     {"name": "能力評估", "short_name": "評估", "url": "./?go=assessment", "icons": [{"src": "./icon-192.png", "sizes": "192x192"}]}
   ],
